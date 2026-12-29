@@ -1137,7 +1137,7 @@ BOOLEAN rlmDomainCheckChannelEntryValid(P_ADAPTER_T prAdapter, UINT_8 ucCentralC
 /*----------------------------------------------------------------------------*/
 UINT_8 rlmDomainGetCenterChannel(ENUM_BAND_T eBand, UINT_8 ucPriChannel, ENUM_CHNL_EXT_T eExtend)
 {
-	UINT_8 ucCenterChannel;
+	UINT_8 ucCenterChannel = 0;
 
 	if (eExtend == CHNL_EXT_SCA)
 		ucCenterChannel = ucPriChannel + 2;
@@ -1165,7 +1165,7 @@ rlmDomainIsValidRfSetting(P_ADAPTER_T prAdapter,
 			  ENUM_CHNL_EXT_T eExtend,
 			  ENUM_CHANNEL_WIDTH_T eChannelWidth, UINT_8 ucChannelS1, UINT_8 ucChannelS2)
 {
-	UINT_8	ucCenterChannel;
+	UINT_8	ucCenterChannel = 0;
 	UINT_8  ucUpperChannel;
 	UINT_8  ucLowerChannel;
 	BOOLEAN fgValidChannel = TRUE;

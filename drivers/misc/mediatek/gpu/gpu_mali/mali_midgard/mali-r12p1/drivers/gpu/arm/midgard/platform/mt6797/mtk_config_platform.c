@@ -16,9 +16,6 @@
 #include <linux/delay.h>
 #include <linux/of.h>
 #include <linux/of_address.h>
-#include <linux/regulator/driver.h>
-#include <linux/regulator/machine.h>
-#include <linux/regulator/of_regulator.h>
 
 #include <mali_kbase.h>
 #include <mali_kbase_defs.h>
@@ -35,7 +32,11 @@
 #include <ged_log.h>
 
 #include <mt_gpufreq.h>
-static struct regulator *g_gpu_regulator;
+#include <fan53555.h>
+#ifdef CONFIG_REGULATOR_RT5735
+#include <mtk_gpuregulator_intf.h>
+#endif
+
 struct mtk_config *g_config;
 
 #define MFG_PROT_MASK                    ((0x1 << 21) | (0x1 << 23))
@@ -149,15 +150,15 @@ static void __mtk_dump_register(
 
 static int _dump_mfg_n_ldo_registers(unsigned int mtklog, int in_irq)
 {
+	char x;
+
 	if (!in_irq)
 	{
-		int voltage, enable;
-
-		enable = regulator_is_enabled(g_gpu_regulator);
-		voltage = regulator_get_voltage(g_gpu_regulator);
+		fan53555_read_interface(0x0, &x, 0xff, 0x0);
 
 		PRINT_LOGS(mtklog,
-				"[dump][gpu buck enable = %d][voltage = %d uV]", enable, voltage);
+				"[dump][fan53555 0x0][0x%x]", (unsigned int)x
+				);
 	}
 	_mtk_dump_register(mtklog, 0x1000c, 0x240, 0x10);
 	_mtk_dump_register(mtklog, 0x10001, 0xfc0, 0x10);
@@ -168,7 +169,7 @@ static int _dump_mfg_n_ldo_registers(unsigned int mtklog, int in_irq)
 	_mtk_dump_register(mtklog, 0x10201, 0x190, 0x10);
 	_mtk_dump_register(mtklog, 0x10201, 0x010, 0x10);
 
-	return 0;
+	return !!(x & 0x8);
 }
 
 void mtk_debug_dump_registers(void)
@@ -443,19 +444,27 @@ extern unsigned int get_eem_status_for_gpu(void);
 
 int kbase_platform_early_init(void)
 {
-	int vgpu_buck_id;
-
 	/* Make sure the ptpod is ready (not 0) */
 	if (!get_eem_status_for_gpu())
 	{
 		pr_warn("ptpod is not ready\n");
 		return -EPROBE_DEFER;
 	}
-	g_gpu_regulator = mt_gpufreq_get_vgpu_buck(&vgpu_buck_id);
-	if(IS_ERR(g_gpu_regulator)){
-		pr_err("vgpu_buck regulator no ready\n");
+
+	/* Make sure the power control is ready */
+	if (is_fan53555_exist() && !is_fan53555_sw_ready())
+	{
+		pr_warn("fan53555 is not ready\n");
 		return -EPROBE_DEFER;
 	}
+#ifdef CONFIG_REGULATOR_RT5735
+	if (rt_is_hw_exist() && !rt_is_sw_ready())
+	{
+		pr_warn("rt5735 is not ready\n");
+		return -EPROBE_DEFER;
+	}
+#endif
+
 	return 0;
 }
 
@@ -474,6 +483,15 @@ ssize_t mtk_kbase_dvfs_gpu_show(struct device *dev, struct device_attribute *att
 	ret += scnprintf(buf + ret, PAGE_SIZE - ret, "ldo 0xfc8 = 0x%08x\n\n", base_read32(g_ldo_base+0xfc8));
 
 	/* dump VGPU */
+	{
+		unsigned char x = 0;
+		fan53555_read_interface(0x0, &x, 0xff, 0x0);
+		ret += scnprintf(buf + ret, PAGE_SIZE - ret, "fan53555 0x0 = 0x%x\n", x);
+		fan53555_read_interface(0x1, &x, 0xff, 0x0);
+		ret += scnprintf(buf + ret, PAGE_SIZE - ret, "fan53555 0x1 = 0x%x\n", x);
+		ret += scnprintf(buf + ret, PAGE_SIZE - ret, "\n");
+	}
+
 	/* dump DFP registers */
 	//ret += scnprintf(buf + ret, PAGE_SIZE - ret, "DFP_ctrl = %u\n", DFP_read32(DFP_CTRL));
 	//ret += scnprintf(buf + ret, PAGE_SIZE - ret, "\n");
