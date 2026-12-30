@@ -1001,6 +1001,7 @@ static int tcp_transmit_skb(struct sock *sk, struct sk_buff *skb, int clone_it,
 
 	/* OK, its time to fill skb_shinfo(skb)->gso_segs */
 	skb_shinfo(skb)->gso_segs = tcp_skb_pcount(skb);
+	tp->segs_out += max_t(u16, 1, skb_shinfo(skb)->gso_segs);
 
 	/* Our usage of tstamp should remain private */
 	skb->tstamp.tv64 = 0;
