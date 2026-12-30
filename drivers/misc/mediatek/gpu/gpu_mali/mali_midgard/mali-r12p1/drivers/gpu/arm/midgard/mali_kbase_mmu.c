@@ -174,6 +174,36 @@ void page_fault_worker(struct work_struct *data)
 		goto fault_done;
 	}
 
+#ifdef CONFIG_DMA_SHARED_BUFFER
+	if (region->gpu_alloc &&
+	    region->gpu_alloc->type == KBASE_MEM_TYPE_IMPORTED_UMM) {
+		bool mapped = (region->gpu_alloc->imported.umm.sgt != NULL &&
+			       (fault_pfn - region->start_pfn) <
+			       region->gpu_alloc->nents);
+
+		if (!mapped && region->gpu_alloc->imported.umm.sgt == NULL) {
+			mapped = (kbase_sticky_resource_acquire(kctx,
+					region->start_pfn << PAGE_SHIFT) != NULL);
+		}
+		if (mapped) {
+			u32 op = kbase_hw_has_issue(kbdev, BASE_HW_ISSUE_6367)
+				? AS_COMMAND_FLUSH : AS_COMMAND_FLUSH_PT;
+
+			mutex_lock(&faulting_as->transaction_mutex);
+			kbase_mmu_hw_clear_fault(kbdev, faulting_as, kctx,
+					KBASE_MMU_FAULT_TYPE_PAGE);
+			kbase_mmu_hw_do_operation(kbdev, faulting_as, kctx,
+					region->start_pfn, region->nr_pages,
+					op, 1);
+			mutex_unlock(&faulting_as->transaction_mutex);
+			kbase_mmu_hw_enable_fault(kbdev, faulting_as, kctx,
+					KBASE_MMU_FAULT_TYPE_PAGE);
+			kbase_gpu_vm_unlock(kctx);
+			goto fault_done;
+		}
+	}
+#endif
+
 	if ((region->flags & GROWABLE_FLAGS_REQUIRED)
 			!= GROWABLE_FLAGS_REQUIRED) {
 		kbase_gpu_vm_unlock(kctx);
