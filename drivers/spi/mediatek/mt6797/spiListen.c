@@ -179,6 +179,7 @@ static int spi_open_session(void *context)
 
 static int __init example_init(void)
 {
+	return 0; /* non-DCI 030c Drspi */
 	MSG(INFO, "%s start\n", __func__);
 #ifdef CONFIG_TRUSTONIC_TEE_SUPPORT
 	spiOpen_th = kthread_run(spi_open_session, NULL, "ex_open");

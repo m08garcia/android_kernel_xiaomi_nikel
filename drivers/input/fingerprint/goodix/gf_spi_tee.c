@@ -747,7 +747,7 @@ static long gf_ioctl(struct file *filp, unsigned int cmd, unsigned long arg)
 		}
 		gf_irq_gpio_cfg();
 		retval = request_threaded_irq(gf_dev->irq, NULL, gf_irq,
-				IRQF_TRIGGER_RISING | IRQF_ONESHOT, "goodix_fp_irq", gf_dev);
+				IRQF_TRIGGER_RISING | IRQF_ONESHOT | IRQF_SHARED, "goodix_fp_irq", gf_dev);
 		if (!retval)
 			gf_debug(INFO_LOG, "%s irq thread request success!\n", __func__);
 		else
@@ -991,7 +991,7 @@ static ssize_t gf_debug_store(struct device *dev,
 		gf_dev->device_available = 1;
 		gf_irq_gpio_cfg();
 		retval = request_threaded_irq(gf_dev->irq, NULL, gf_irq,
-				IRQF_TRIGGER_RISING | IRQF_ONESHOT, dev_name(&(gf_dev->spi->dev)), gf_dev);
+				IRQF_TRIGGER_RISING | IRQF_ONESHOT | IRQF_SHARED, dev_name(&(gf_dev->spi->dev)), gf_dev);
 		if (!retval)
 			gf_debug(INFO_LOG, "%s irq thread request success!\n", __func__);
 		else

@@ -1422,6 +1422,7 @@ static int __init mt_spi_probe(struct platform_device *pdev)
 	 */
 	enable_clk(ms);
 	reset_spi(ms);
+	spi_writel(ms, SPI_PAD_SEL_REG, ms->pad_macro);
 	/*
 	 * disable clk when finishing access spi register
 	 */

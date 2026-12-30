@@ -54,6 +54,7 @@ static irqreturn_t fpc_irq_handler(int irq, void *data)
 	d->fired = true;
 	spin_unlock_irqrestore(&d->lock, flags);
 
+	sysfs_notify(&d->dev->kobj, NULL, "irq");
 	wake_up_interruptible(&d->wq);
 	return IRQ_HANDLED;
 }
@@ -160,6 +161,7 @@ static ssize_t do_wakeup_store(struct device *dev,
 	d->fired = true;
 	spin_unlock_irqrestore(&d->lock, flags);
 
+	sysfs_notify(&d->dev->kobj, NULL, "irq");
 	wake_up_interruptible(&d->wq);
 	return count;
 }
@@ -217,14 +219,6 @@ static int fpc_irq_probe(struct platform_device *pdev)
 		}
 	}
 
-	ret = devm_request_irq(&pdev->dev, d->irq, fpc_irq_handler, 0,
-			       "fpc_irq", d);
-	if (ret) {
-		dev_err(&pdev->dev, "request_irq %d failed: %d\n",
-			d->irq, ret);
-		return ret;
-	}
-
 	spi_np = of_parse_phandle(np, "fpc,spi", 0);
 	if (spi_np) {
 		d->spi_clk = of_clk_get(spi_np, 0);
@@ -239,6 +233,17 @@ static int fpc_irq_probe(struct platform_device *pdev)
 	ret = sysfs_create_group(&pdev->dev.kobj, &fpc_irq_attr_group);
 	if (ret) {
 		dev_err(&pdev->dev, "sysfs group failed: %d\n", ret);
+		return ret;
+	}
+
+	ret = devm_request_threaded_irq(&pdev->dev, d->irq, NULL,
+					fpc_irq_handler,
+					IRQF_TRIGGER_RISING | IRQF_ONESHOT | IRQF_SHARED,
+					"fpc_irq", d);
+	if (ret) {
+		dev_err(&pdev->dev, "request_irq %d failed: %d\n",
+			d->irq, ret);
+		sysfs_remove_group(&pdev->dev.kobj, &fpc_irq_attr_group);
 		return ret;
 	}
 

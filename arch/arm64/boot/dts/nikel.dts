@@ -88,7 +88,7 @@
 		fpc_interrupt: fpc_interrupt@0 {
 			compatible = "fpc,fpc_irq";
 			interrupt-parent = <&eintc>;
-			interrupts = <86 IRQ_TYPE_EDGE_FALLING>;
+			interrupts = <86 IRQ_TYPE_EDGE_RISING>;
 			debounce = <86 0>;
 			fpc,gpio_irq = <86>;
 			fpc,gpio_reset = <43>;
@@ -590,7 +590,7 @@
 
 &goodix_fp {
 	interrupt-parent = <&eintc>;
-	interrupts = <86 IRQ_TYPE_EDGE_FALLING>;
+	interrupts = <86 IRQ_TYPE_EDGE_RISING>;
 	pinctrl-names = "default", "reset_high", "reset_low";
 	pinctrl-0 = <&fp_default>;
 	pinctrl-1 = <&fp_reset_high>;
