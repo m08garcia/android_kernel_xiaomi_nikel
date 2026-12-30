@@ -66,16 +66,16 @@ void __iomem *irtx_reg_base;
 unsigned int irtx_irq;
 
 struct pwm_spec_config irtx_pwm_config = {
-	.pwm_no = 3,
+	.pwm_no = 0,
 	.mode = PWM_MODE_MEMORY,
-	.clk_div = CLK_DIV1,
+	.clk_div = CLK_DIV16,
 	.clk_src = PWM_CLK_NEW_MODE_BLOCK,
 	.pmic_pad = 0,
 	.PWM_MODE_MEMORY_REGS.IDLE_VALUE = IDLE_FALSE,
 	.PWM_MODE_MEMORY_REGS.GUARD_VALUE = GUARD_FALSE,
 	.PWM_MODE_MEMORY_REGS.STOP_BITPOS_VALUE = 31,
-	.PWM_MODE_MEMORY_REGS.HDURATION = 25,	/* 1 microseconds, assume clock source is 26M */
-	.PWM_MODE_MEMORY_REGS.LDURATION = 25,
+	.PWM_MODE_MEMORY_REGS.HDURATION = 20,	/* 26MHz / 16 / (21+21) = 38.69 kHz */
+	.PWM_MODE_MEMORY_REGS.LDURATION = 20,
 	.PWM_MODE_MEMORY_REGS.GDURATION = 0,
 	.PWM_MODE_MEMORY_REGS.WAVE_NUM = 1,
 };
@@ -286,7 +286,7 @@ static long dev_char_ioctl(struct file *file, unsigned int cmd, unsigned long ar
 	return ret;
 }
 
-static void set_irtx_sw_mode(void)
+static void __maybe_unused set_irtx_sw_mode(void)
 {
 	unsigned int ir_conf_wr;
 	unsigned int L0H, L0L, L1H, L1L;
@@ -330,88 +330,138 @@ static void set_irtx_sw_mode(void)
 		(unsigned int)irtx_read32(mt_irtx_dev.reg_base, IRTXCFG));
 }
 
+static unsigned int irtx_config_carrier_pwm(unsigned int carrier_freq)
+{
+	const unsigned int pwm_clk = 1625000; /* 26 MHz / CLK_DIV16 */
+	unsigned int div, half, high, low, actual_freq;
+
+	if (carrier_freq > 10000 && carrier_freq < 100000) {
+		div = pwm_clk / carrier_freq;
+		if (div < 4)
+			div = 4;
+		half = div / 2;
+		high = half - 1;
+		low = (div & 1) ? half : (half - 1);
+		actual_freq = pwm_clk / ((high + 1) + (low + 1));
+	} else {
+		high = 20;
+		low = 20;
+		actual_freq = 38690;
+	}
+
+	irtx_pwm_config.PWM_MODE_MEMORY_REGS.HDURATION = (u16)high;
+	irtx_pwm_config.PWM_MODE_MEMORY_REGS.LDURATION = (u16)low;
+	return 10000000U / actual_freq; /* carrier period in 0.1 us units */
+}
+
 static ssize_t dev_char_write(struct file *file, const char __user *buf, size_t count,
 			      loff_t *ppos)
 {
-	dma_addr_t wave_phy;
-	void *wave_vir;
-	int ret;
-	int buf_size = (count + 3) / 4;	/* when count is 5... */
+	u32 *pattern = NULL;
+	u32 *wave_vir = NULL;
+	dma_addr_t wave_phy = 0;
+	int ret = 0;
+	int pat_len, i;
+	unsigned int total_us = 0;
+	unsigned int period_10x;
+	unsigned int total_cycles, max_words, word_idx = 0, bit_pair = 0, used_words;
+	size_t wave_bytes;
+	int is_mark = 1;
 
-	pr_debug("[IRTX] irtx write len=0x%x, pwm=%d\n", (unsigned int)count,
-		(unsigned int)irtx_pwm_config.pwm_no);
-	wave_vir = dma_alloc_coherent(&mt_irtx_dev.plat_dev->dev, count, &wave_phy, GFP_KERNEL);
-	if (!wave_vir) {
-		pr_err("[IRTX] alloc memory fail\n");
+	if (count == 0 || count > 65536 || (count & 3))
+		return -EINVAL;
+
+	pat_len = count / sizeof(u32);
+	pattern = kmalloc(count, GFP_KERNEL);
+	if (!pattern)
 		return -ENOMEM;
+
+	if (copy_from_user(pattern, buf, count)) {
+		pr_err("[IRTX] write, copy_from_user fail\n");
+		ret = -EFAULT;
+		goto err_free_pat;
 	}
-	ret = copy_from_user(wave_vir, buf, count);
-	if (ret) {
-		pr_err("[IRTX] write, copy from user fail %d\n", ret);
-		goto exit;
+
+	for (i = 0; i < pat_len; i++) {
+		if (pattern[i] > 2000000)
+			pattern[i] = 2000000;
+		total_us += pattern[i];
+	}
+	if (total_us == 0) {
+		ret = count;
+		goto err_free_pat;
+	}
+
+	period_10x = irtx_config_carrier_pwm(mt_irtx_dev.carrier_freq);
+	/* 16 carrier cycles per u32 word (2 bits/cycle: 01=mark, 00=space) */
+	total_cycles = (u64)total_us * 10ULL / period_10x;
+	max_words = (total_cycles / 16) + (pat_len / 16) + 16;
+	wave_bytes = (size_t)max_words * sizeof(u32);
+
+	wave_vir = dma_alloc_coherent(&mt_irtx_dev.plat_dev->dev, wave_bytes, &wave_phy, GFP_KERNEL);
+	if (!wave_vir) {
+		pr_err("[IRTX] alloc DMA memory fail (%zu bytes)\n", wave_bytes);
+		ret = -ENOMEM;
+		goto err_free_pat;
+	}
+	memset(wave_vir, 0, wave_bytes);
+
+	for (i = 0; i < pat_len; i++) {
+		unsigned int cycles = ((u64)pattern[i] * 10ULL + (period_10x / 2)) / period_10x;
+		unsigned int c;
+
+		for (c = 0; c < cycles; c++) {
+			if (word_idx >= max_words)
+				break;
+			if (is_mark)
+				wave_vir[word_idx] |= (1U << (bit_pair * 2));
+			bit_pair++;
+			if (bit_pair == 16) {
+				bit_pair = 0;
+				word_idx++;
+			}
+		}
+		is_mark ^= 1;
+	}
+	used_words = word_idx + (bit_pair ? 1 : 0);
+	if (used_words == 0) {
+		ret = count;
+		goto err_free_dma;
 	}
 
 	mt_set_intr_enable(0);
 	mt_set_intr_enable(1);
 	mt_pwm_26M_clk_enable_hal(1);
-	pr_debug("[IRTX] irtx before read IRTXCFG:0x%x\n",
-		(irtx_read32(mt_irtx_dev.reg_base, IRTXCFG)));
-	irtx_pwm_config.PWM_MODE_MEMORY_REGS.BUF0_BASE_ADDR = (u32 *) wave_phy;
-	irtx_pwm_config.PWM_MODE_MEMORY_REGS.BUF0_SIZE = (buf_size ? (buf_size - 1) : 0);
 
-	set_irtx_sw_mode();
-
-	/*-----------------IR power on------------------*/
-#if 0
-	mt_set_gpio_mode(IRTX_GPIO_EN, GPIO_MODE_00);
-	mt_set_gpio_dir(IRTX_GPIO_EN, GPIO_DIR_OUT);
-	mt_set_gpio_out(IRTX_GPIO_EN, GPIO_OUT_ONE);
-#endif
-	/*----------------------------------------------*/
+	irtx_pwm_config.pwm_no = mt_irtx_dev.pwm_ch;
+	irtx_pwm_config.PWM_MODE_MEMORY_REGS.BUF0_BASE_ADDR = (u32 *)wave_phy;
+	irtx_pwm_config.PWM_MODE_MEMORY_REGS.BUF0_SIZE = used_words;
 
 #if defined(CONFIG_PINCTRL_MT6797)
 	switch_irtx_gpio(IRTX_GPIO_MODE_LED_SET);
-#else				/* !defined(CONFIG_MTK_LEGACY) */
-	mt_set_gpio_mode(IRTX_GPIO, GPIO_IRTX_OUT_PIN_M_IRTX_OUT);
-	mt_set_gpio_dir(IRTX_GPIO, GPIO_DIR_OUT);
-	mt_set_gpio_out(IRTX_GPIO, GPIO_OUT_ONE);
-#endif				/* !defined(CONFIG_MTK_LEGACY) */
-	irtx_write32(mt_irtx_dev.reg_base, IRTXCFG, irtx_read32(mt_irtx_dev.reg_base, IRTXCFG) | 0x1);	/* STRT=1 */
+#endif
+	irtx_write32(mt_irtx_dev.reg_base, IRTXCFG, irtx_read32(mt_irtx_dev.reg_base, IRTXCFG) | 0x1);
 
 	mt_set_intr_ack(0);
 	mt_set_intr_ack(1);
 	ret = pwm_set_spec_config(&irtx_pwm_config);
-	pr_debug("[IRTX] pwm is triggered, %d\n", ret);
+	pr_info("[IRTX] pwm_ch=%u freq=%u words=%u total_us=%u trigger=%d\n",
+		irtx_pwm_config.pwm_no, mt_irtx_dev.carrier_freq, used_words, total_us, ret);
 
-	msleep(count * 8 / 1000);
-	msleep(100);
+	msleep(((u64)total_us * 12ULL) / 10000ULL + 10);
 	ret = count;
 
-exit:
-	pr_debug("[IRTX] done, clean up\n");
-	dma_free_coherent(&mt_irtx_dev.plat_dev->dev, count, wave_vir, wave_phy);
-	/* SWO=0 */
 	irtx_write32(mt_irtx_dev.reg_base, IRTXCFG, irtx_read32(mt_irtx_dev.reg_base, IRTXCFG) & 0xFFFFFFF7);
-	/* STRT=0 */
 	irtx_write32(mt_irtx_dev.reg_base, IRTXCFG, irtx_read32(mt_irtx_dev.reg_base, IRTXCFG) & 0xFFFFFFFE);
 	mt_pwm_disable(irtx_pwm_config.pwm_no, irtx_pwm_config.pmic_pad);
-
 #if defined(CONFIG_PINCTRL_MT6797)
 	switch_irtx_gpio(IRTX_GPIO_MODE_DEFAULT);
-#else				/* !defined(CONFIG_MTK_LEGACY) */
-	mt_set_gpio_mode(IRTX_GPIO, GPIO_IRTX_OUT_PIN_M_IRTX_OUT);
-	mt_set_gpio_dir(IRTX_GPIO, GPIO_DIR_OUT);
-	mt_set_gpio_out(IRTX_GPIO, GPIO_OUT_ZERO);
-#endif				/* !defined(CONFIG_MTK_LEGACY) */
-
-	/*-----------------IR power off------------------*/
-#if 0
-	mt_set_gpio_mode(IRTX_GPIO_EN, GPIO_MODE_00);
-	mt_set_gpio_dir(IRTX_GPIO_EN, GPIO_DIR_OUT);
-	mt_set_gpio_out(IRTX_GPIO_EN, GPIO_OUT_ZERO);
 #endif
-	/*----------------------------------------------*/
 
+err_free_dma:
+	dma_free_coherent(&mt_irtx_dev.plat_dev->dev, wave_bytes, wave_vir, wave_phy);
+err_free_pat:
+	kfree(pattern);
 	return ret;
 }
 
