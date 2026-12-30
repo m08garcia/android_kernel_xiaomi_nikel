@@ -67,6 +67,42 @@ typedef struct cmdqWriteAddressStruct {
 /* Async operations */
 /*  */
 #define CMDQ_IOCTL_ASYNC_JOB_EXEC _IOW(CMDQ_IOCTL_MAGIC_NUMBER, 5, cmdqJobStruct)
+
+/*
+ * Marshmallow (nikel) 32-bit libdpframework.so uses CMDQ_MAX_PROFILE_MARKER_IN_TASK = 5
+ * (instead of 7), making cmdqCommandStruct 208 bytes (0xd0) and cmdqJobStruct 216 bytes (0xd8).
+ * All preceding fields are identical.
+ */
+#ifdef CMDQ_PROFILE_MARKER_SUPPORT
+typedef struct cmdqProfileMarkerStructV5 {
+	uint32_t count;
+	long long hSlot;
+	cmdqU32Ptr_t tag[5];
+} cmdqProfileMarkerStructV5;
+
+typedef struct cmdqCommandStructV5 {
+	uint32_t scenario;
+	uint32_t priority;
+	uint64_t engineFlag;
+	cmdqU32Ptr_t pVABase;
+	uint32_t blockSize;
+	cmdqReadRegStruct regRequest;
+	cmdqRegValueStruct regValue;
+	cmdqReadAddressStruct readAddress;
+	cmdqSecDataStruct secData;
+	uint32_t debugRegDump;
+	cmdqU32Ptr_t privateData;
+	cmdqProfileMarkerStructV5 profileMarker;
+} cmdqCommandStructV5;
+
+typedef struct cmdqJobStructV5 {
+	struct cmdqCommandStructV5 command;
+	cmdqJobHandle_t hJob;
+} cmdqJobStructV5;
+
+#define CMDQ_IOCTL_EXEC_COMMAND_V5 _IOW(CMDQ_IOCTL_MAGIC_NUMBER, 3, cmdqCommandStructV5)
+#define CMDQ_IOCTL_ASYNC_JOB_EXEC_V5 _IOW(CMDQ_IOCTL_MAGIC_NUMBER, 5, cmdqJobStructV5)
+#endif
 #define CMDQ_IOCTL_ASYNC_JOB_WAIT_AND_CLOSE _IOR(CMDQ_IOCTL_MAGIC_NUMBER, 6, cmdqJobResultStruct)
 
 #define CMDQ_IOCTL_ALLOC_WRITE_ADDRESS _IOW(CMDQ_IOCTL_MAGIC_NUMBER, 7, cmdqWriteAddressStruct)

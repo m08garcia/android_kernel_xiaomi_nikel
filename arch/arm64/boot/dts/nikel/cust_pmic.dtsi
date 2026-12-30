@@ -59,8 +59,8 @@
 	vcamaf_sub-supply = <&mt_pmic_vldo28_ldo_reg>;
 
 	vcamd-supply = <&mt_pmic_vcamd_ldo_reg>;
-	vcamd_main2-supply = <&mt_pmic_vcamd_ldo_reg>;
-	vcamd_sub-supply = <&mt_pmic_vcamd_ldo_reg>;
+	vcamd_main2-supply = <&mt_pmic_vgp3_ldo_reg>;
+	vcamd_sub-supply = <&mt_pmic_vgp3_ldo_reg>;
 
 	vcamio-supply = <&mt_pmic_vcamio_ldo_reg>;
 	vcamio_main2-supply = <&mt_pmic_vcamio_ldo_reg>;

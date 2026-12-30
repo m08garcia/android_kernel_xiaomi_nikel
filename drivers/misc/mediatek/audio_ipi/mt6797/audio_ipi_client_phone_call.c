@@ -7,7 +7,8 @@
 #include <linux/sysfs.h>
 #include <linux/device.h>       /* needed by device_* */
 #include <linux/vmalloc.h>      /* needed by kmalloc */
-#include <linux/uaccess.h>      /* needed by copy_to_user */
+#include <linux/uaccess.h>
+#include <linux/compat.h>      /* needed by copy_to_user */
 #include <linux/slab.h>         /* needed by kmalloc */
 #include <linux/poll.h>         /* needed by poll */
 #include <linux/mutex.h>
@@ -522,6 +523,10 @@ ssize_t audio_ipi_client_phone_call_read(
 				AUD_LOG_E("0x%x copy_from_user err\n", IPI_MSG_A2D_GET_KEY_VALUE);
 				ret = -EFAULT;
 			}
+#ifdef CONFIG_COMPAT
+			if (is_compat_task())
+				ipi_msg_hal.dma_addr = (char *)((unsigned long)ipi_msg_hal.dma_addr & 0xFFFFFFFFUL);
+#endif
 			AUD_LOG_V("hal dma: %p\n", ipi_msg_hal.dma_addr);
 			AUD_LOG_V("hal string: %s, len: %u, memsize: %u\n",
 				  ipi_msg_hal.dma_addr, ipi_msg_hal.param1, ipi_msg_hal.param2);

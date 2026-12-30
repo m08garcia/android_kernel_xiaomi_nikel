@@ -5,7 +5,8 @@
 #include <linux/sysfs.h>
 #include <linux/device.h>       /* needed by device_* */
 #include <linux/vmalloc.h>      /* needed by kmalloc */
-#include <linux/uaccess.h>      /* needed by copy_to_user */
+#include <linux/uaccess.h>
+#include <linux/compat.h>      /* needed by copy_to_user */
 #include <linux/slab.h>         /* needed by kmalloc */
 #include <linux/poll.h>         /* needed by poll */
 #include <linux/mutex.h>
@@ -77,7 +78,7 @@ static uint32_t get_resv_dram_buf_offset(const uint32_t len)
 
 	if (len >= 0x2000)
 		retval = 0xFFFFFFFF; /* invalid offset */
-	else if (retval + len < max_resv_dram_a2d_size) {
+	else if (resv_dram_offset_cur + len < max_resv_dram_a2d_size) {
 		retval = resv_dram_offset_cur;
 		resv_dram_offset_cur += len;
 	} else {
@@ -123,6 +124,10 @@ static int parsing_ipi_msg_from_user_space(
 			retval = -1;
 			goto parsing_exit;
 		}
+#ifdef CONFIG_COMPAT
+		if (is_compat_task())
+			ipi_msg.dma_addr = (char *)((unsigned long)ipi_msg.dma_addr & 0xFFFFFFFFUL);
+#endif
 		retval = copy_from_user(
 				 p_resv_dram->vir_addr + resv_dram_offset,
 				 (void __user *)ipi_msg.dma_addr,

@@ -12,6 +12,7 @@
  */
 
 #include "cmdq_driver.h"
+#include "cmdq_event_remap_m.h"
 #include "cmdq_struct.h"
 #include "cmdq_core.h"
 #include "cmdq_virtual.h"
@@ -509,6 +510,16 @@ static long cmdq_ioctl(struct file *pFile, unsigned int code, unsigned long para
 
 	switch (code) {
 	case CMDQ_IOCTL_EXEC_COMMAND:
+#ifdef CMDQ_PROFILE_MARKER_SUPPORT
+	case CMDQ_IOCTL_EXEC_COMMAND_V5:
+		if (code == CMDQ_IOCTL_EXEC_COMMAND_V5) {
+			memset(&command, 0, sizeof(command));
+			if (copy_from_user(&command, (void *)param, sizeof(cmdqCommandStructV5)))
+				return -EFAULT;
+			if (command.profileMarker.count > 5)
+				command.profileMarker.count = 5;
+		} else
+#endif
 		if (copy_from_user(&command, (void *)param, sizeof(cmdqCommandStruct)))
 			return -EFAULT;
 
@@ -528,6 +539,19 @@ static long cmdq_ioctl(struct file *pFile, unsigned int code, unsigned long para
 		}
 		break;
 	case CMDQ_IOCTL_ASYNC_JOB_EXEC:
+#ifdef CMDQ_PROFILE_MARKER_SUPPORT
+	case CMDQ_IOCTL_ASYNC_JOB_EXEC_V5:
+		if (code == CMDQ_IOCTL_ASYNC_JOB_EXEC_V5) {
+			struct cmdqJobStructV5 job_v5;
+			if (copy_from_user(&job_v5, (void *)param, sizeof(job_v5)))
+				return -EFAULT;
+			memset(&job, 0, sizeof(job));
+			memcpy(&job.command, &job_v5.command, sizeof(job_v5.command));
+			job.hJob = job_v5.hJob;
+			if (job.command.profileMarker.count > 5)
+				job.command.profileMarker.count = 5;
+		} else
+#endif
 		if (copy_from_user(&job, (void *)param, sizeof(cmdqJobStruct)))
 			return -EFAULT;
 
@@ -568,6 +592,17 @@ static long cmdq_ioctl(struct file *pFile, unsigned int code, unsigned long para
 
 		if (status >= 0) {
 			job.hJob = (unsigned long)pTask;
+#ifdef CMDQ_PROFILE_MARKER_SUPPORT
+			if (code == CMDQ_IOCTL_ASYNC_JOB_EXEC_V5) {
+				struct cmdqJobStructV5 job_v5;
+				memcpy(&job_v5.command, &job.command, sizeof(job_v5.command));
+				job_v5.hJob = job.hJob;
+				if (copy_to_user((void *)param, (void *)&job_v5, sizeof(job_v5))) {
+					CMDQ_ERR("CMDQ_IOCTL_ASYNC_JOB_EXEC_V5 copy_to_user failed\n");
+					return -EFAULT;
+				}
+			} else
+#endif
 			if (copy_to_user((void *)param, (void *)&job, sizeof(cmdqJobStruct))) {
 				CMDQ_ERR("CMDQ_IOCTL_ASYNC_JOB_EXEC copy_to_user failed\n");
 				return -EFAULT;
@@ -756,13 +791,33 @@ static long cmdq_ioctl(struct file *pFile, unsigned int code, unsigned long para
 	case CMDQ_IOCTL_QUERY_DTS:
 		do {
 			cmdqDTSDataStruct *pDtsData;
+			cmdqDTSDataStruct *pMarshmallowDts;
+			size_t i;
 
 			pDtsData = cmdq_core_get_whole_DTS_Data();
+			pMarshmallowDts = kzalloc(sizeof(*pMarshmallowDts), GFP_KERNEL);
+			if (pMarshmallowDts == NULL)
+				return -ENOMEM;
 
-			if (copy_to_user((void *)param, pDtsData, sizeof(cmdqDTSDataStruct))) {
+			memcpy(pMarshmallowDts, pDtsData, sizeof(*pMarshmallowDts));
+			/* Remap eventTable indices from Nougat enum layout to Marshmallow enum layout
+			 * expected by 32-bit nikel libdpframework.so (which calls CMDQ_IOCTL_QUERY_DTS;
+			 * 64-bit m95 Nougat libdpframework.so calls CMDQ_IOCTL_QUERY_DTS_BLOB instead). */
+			for (i = 0; i < CMDQ_SYNC_TOKEN_MAX; i++)
+				pMarshmallowDts->eventTable[i] = -1;
+			for (i = 0; i < ARRAY_SIZE(g_cmdq_event_remap_m); i++) {
+				uint16_t m_idx = g_cmdq_event_remap_m[i].m_idx;
+				uint16_t n_idx = g_cmdq_event_remap_m[i].n_idx;
+				if (m_idx < CMDQ_SYNC_TOKEN_MAX && n_idx < CMDQ_SYNC_TOKEN_MAX)
+					pMarshmallowDts->eventTable[m_idx] = pDtsData->eventTable[n_idx];
+			}
+
+			if (copy_to_user((void *)param, pMarshmallowDts, sizeof(cmdqDTSDataStruct))) {
+				kfree(pMarshmallowDts);
 				CMDQ_ERR("Copy device tree information to user space failed\n");
 				return -EFAULT;
 			}
+			kfree(pMarshmallowDts);
 		} while (0);
 		break;
 	case CMDQ_IOCTL_QUERY_DTS_BLOB:
@@ -830,6 +885,10 @@ static long cmdq_ioctl_compat(struct file *pFile, unsigned int code, unsigned lo
 	case CMDQ_IOCTL_QUERY_USAGE:
 	case CMDQ_IOCTL_EXEC_COMMAND:
 	case CMDQ_IOCTL_ASYNC_JOB_EXEC:
+#ifdef CMDQ_PROFILE_MARKER_SUPPORT
+	case CMDQ_IOCTL_EXEC_COMMAND_V5:
+	case CMDQ_IOCTL_ASYNC_JOB_EXEC_V5:
+#endif
 	case CMDQ_IOCTL_ASYNC_JOB_WAIT_AND_CLOSE:
 	case CMDQ_IOCTL_ALLOC_WRITE_ADDRESS:
 	case CMDQ_IOCTL_FREE_WRITE_ADDRESS:

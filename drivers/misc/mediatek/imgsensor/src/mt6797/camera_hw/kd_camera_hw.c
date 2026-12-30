@@ -183,14 +183,14 @@ PowerUp PowerOnList = {
 	 {SENSOR_DRVNAME_S5K5E8YX_MIPI_RAW,
 	  {
 	   {SensorMCLK, Vol_High, 0},
-	   {DOVDD, Vol_1800, 0},
-	   {AVDD, Vol_2800, 0},
-	   {DVDD, Vol_1200, 0},
+	   {DOVDD, Vol_1800, 5},
+	   {AVDD, Vol_2800, 5},
+	   {DVDD, Vol_1200, 5},
 	   {AFVDD, Vol_2800, 5},
 	   {PDN, Vol_Low, 4},
-	   {PDN, Vol_High, 0},
-	   {RST, Vol_Low, 1},
-	   {RST, Vol_High, 0},
+	   {PDN, Vol_High, 5},
+	   {RST, Vol_Low, 2},
+	   {RST, Vol_High, 5},
 	   },
 	  },
 #endif
@@ -843,13 +843,10 @@ BOOL hwpoweron(PowerInformation pwInfo, char *mode_name)
 			if (PowerCustList.PowerCustInfo[CUST_SUB_DVDD].Gpio_Pin == GPIO_UNSUPPORTED) {
 				PK_DBG("[CAMERA SENSOR] Sub camera VCAM_D power on");
 				if (pwInfo.Voltage == Vol_1200) {
-					/* nikel vcamd LDO max is 1210000uV; 1220000 makes
-					 * regulator_set_voltage() fail ("unsupportable
-					 * voltage range: 1220000-1210000uV"), which fails
-					 * the whole camera power-on and crashes mediaserver
-					 * on the boot-time sensor probe. */
-					pwInfo.Voltage = Vol_1210;
-					PK_DBG("[CAMERA SENSOR] Sub camera VCAM_D power 1.2V to 1.21V\n");
+					/* nikel vcamd_sub is wired to ldo_vgp3 whose 1.2V
+					 * hardware step in mt6351_VGP3_voltages is 1220000uV. */
+					pwInfo.Voltage = Vol_1220;
+					PK_DBG("[CAMERA SENSOR] Sub camera VCAM_D (vgp3) power 1.2V to 1.22V\n");
 				}
 				if (TRUE != _hwPowerOn(SUB_DVDD, pwInfo.Voltage)) {
 					PK_ERR("[CAMERA SENSOR] Fail to enable digital power\n");
